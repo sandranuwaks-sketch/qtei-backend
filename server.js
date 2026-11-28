@@ -341,10 +341,34 @@ app.post('/api/students', async (req, res) => {
   }
 });
 
+app.delete('/api/courses/:id', async (req, res) => {
+  try {
+    await pool.query('DELETE FROM courses WHERE id = $1', [req.params.id]);
+    res.json({ message: 'Course permanently deleted.' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/tutors/:id', async (req, res) => {
+  try {
+    const deleted = await pool.query('DELETE FROM tutors WHERE id = $1 RETURNING email', [req.params.id]);
+    if (deleted.rows[0]?.email) {
+      await pool.query('DELETE FROM magic_links WHERE email = $1', [deleted.rows[0].email.toLowerCase()]);
+    }
+    res.json({ message: 'Tutor permanently deleted.' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.delete('/api/students/:id', async (req, res) => {
   try {
-    await pool.query('DELETE FROM students WHERE id = $1', [req.params.id]);
-    res.json({ message: 'Student removed.' });
+    const deleted = await pool.query('DELETE FROM students WHERE id = $1 RETURNING email', [req.params.id]);
+    if (deleted.rows[0]?.email) {
+      await pool.query('DELETE FROM magic_links WHERE email = $1', [deleted.rows[0].email.toLowerCase()]);
+    }
+    res.json({ message: 'Student permanently deleted.' });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
