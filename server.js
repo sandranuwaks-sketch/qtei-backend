@@ -14,7 +14,7 @@ const FRONTEND_URL = 'https://qtei-lms.vercel.app';
 // PostgreSQL Connection
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
-  ssl: process.env.DATABASE_URL ? { rejectUnauthorized: false } : false
+  ssl: process.env.DATABASE_URL ? { rejectUnauthorized: false } : false,
 });
 
 // Send Email via Resend HTTP API (Bypasses Render SMTP port blocks)
@@ -24,28 +24,30 @@ async function sendEmail(to, subject, html) {
     console.warn('⚠️ RESEND_API_KEY missing in Render Environment Variables.');
     return false;
   }
+
   try {
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`
+        Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
         from: 'QTEI LMS Portal <onboarding@resend.dev>',
         to: [to],
         subject,
-        html
-      })
+        html,
+      }),
     });
+
     const data = await res.json();
     if (res.ok) {
       console.log('✅ Email sent via Resend:', data.id);
       return true;
-    } else {
-      console.error('❌ Resend API Error:', data);
-      return false;
     }
+
+    console.error('❌ Resend API Error:', data);
+    return false;
   } catch (err) {
     console.error('❌ Email delivery failed:', err.message);
     return false;
@@ -120,15 +122,17 @@ async function initDB() {
     console.error('DB Init Error:', err);
   }
 }
+
 initDB();
 
 async function createAndEmailMagicLink(email, role, extraWelcomeHtml = '') {
   const token = crypto.randomBytes(24).toString('hex');
   const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
+  const cleanEmail = email.trim().toLowerCase();
 
   await pool.query(
     'INSERT INTO magic_links (token, email, role, expires_at) VALUES ($1, $2, $3, $4)',
-    [token, email.toLowerCase(), role, expiresAt]
+    [token, cleanEmail, role, expiresAt]
   );
 
   const link = `${FRONTEND_URL}/?token=${token}`;
@@ -142,7 +146,8 @@ async function createAndEmailMagicLink(email, role, extraWelcomeHtml = '') {
       </a>
     </div>
   `;
-  const emailSent = await sendEmail(email, `Your QTEI LMS ${role.toUpperCase()} Sign-In Link`, html);
+
+  const emailSent = await sendEmail(cleanEmail, `Your QTEI LMS ${role.toUpperCase()} Sign-In Link`, html);
   return { link, emailSent };
 }
 
@@ -151,19 +156,22 @@ app.get('/api/data', async (req, res) => {
   try {
     const courses = await pool.query('SELECT * FROM courses ORDER BY id ASC');
     const tutors = await pool.query(`
-      SELECT t.*, c.name AS course_name, c.code AS course_code 
-      FROM tutors t LEFT JOIN courses c ON t.course_id = c.id 
+      SELECT t.*, c.name AS course_name, c.code AS course_code
+      FROM tutors t
+      LEFT JOIN courses c ON t.course_id = c.id
       ORDER BY t.id ASC
     `);
     const students = await pool.query(`
-      SELECT s.*, c.name AS course_name, c.code AS course_code, c.timetable 
-      FROM students s LEFT JOIN courses c ON s.course_id = c.id 
+      SELECT s.*, c.name AS course_name, c.code AS course_code, c.timetable
+      FROM students s
+      LEFT JOIN courses c ON s.course_id = c.id
       ORDER BY s.id ASC
     `);
     const requests = await pool.query(`
-      SELECT r.*, c.name AS course_name, c.code AS course_code 
-      FROM timetable_requests r JOIN courses c ON r.course_id = c.id 
-      WHERE r.status = 'pending' 
+      SELECT r.*, c.name AS course_name, c.code AS course_code
+      FROM timetable_requests r
+      JOIN courses c ON r.course_id = c.id
+      WHERE r.status = 'pending'
       ORDER BY r.id DESC
     `);
     const teacherApps = await pool.query("SELECT * FROM teacher_applications WHERE status = 'pending' ORDER BY id DESC");
@@ -177,7 +185,7 @@ app.get('/api/data', async (req, res) => {
       timetableRequests: requests.rows,
       teacherApps: teacherApps.rows,
       studentApps: studentApps.rows,
-      courseReqs: courseReqs.rows
+      courseReqs: courseReqs.rows,
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -188,13 +196,15 @@ app.get('/api/data', async (req, res) => {
 app.post('/api/apply/teach', async (req, res) => {
   const { name, email, expertise, bio } = req.body;
   if (!name || !email || !expertise) return res.status(400).json({ error: 'Required fields missing.' });
+
   try {
+    const cleanEmail = email.trim().toLowerCase();
     const result = await pool.query(
       'INSERT INTO teacher_applications (name, email, expertise, bio) VALUES ($1, $2, $3, $4) RETURNING *',
-      [name, email.toLowerCase(), expertise, bio || '']
+      [name, cleanEmail, expertise, bio || '']
     );
-    sendEmail(
-      email.toLowerCase(),
+    await sendEmail(
+      cleanEmail,
       'QTEI Instructor Application Received',
       `<p>Hi ${name},</p><p>Thank you for applying to teach <strong>${expertise}</strong> with QTEI. Our team will review your application shortly.</p>`
     );
@@ -207,13 +217,15 @@ app.post('/api/apply/teach', async (req, res) => {
 app.post('/api/apply/learn', async (req, res) => {
   const { name, email, track, motivation } = req.body;
   if (!name || !email || !track) return res.status(400).json({ error: 'Required fields missing.' });
+
   try {
+    const cleanEmail = email.trim().toLowerCase();
     const result = await pool.query(
       'INSERT INTO student_applications (name, email, track, motivation) VALUES ($1, $2, $3, $4) RETURNING *',
-      [name, email.toLowerCase(), track, motivation || '']
+      [name, cleanEmail, track, motivation || '']
     );
-    sendEmail(
-      email.toLowerCase(),
+    await sendEmail(
+      cleanEmail,
       'QTEI Cohort Application Received',
       `<p>Hi ${name},</p><p>We have received your application for the <strong>${track}</strong> track at QTEI. You will receive your admission code once approved.</p>`
     );
@@ -226,6 +238,7 @@ app.post('/api/apply/learn', async (req, res) => {
 app.post('/api/request-course', async (req, res) => {
   const { title, description, requestedBy } = req.body;
   if (!title || !description) return res.status(400).json({ error: 'Title and description required.' });
+
   try {
     const result = await pool.query(
       'INSERT INTO course_requests (title, description, requested_by) VALUES ($1, $2, $3) RETURNING *',
@@ -241,7 +254,9 @@ app.post('/api/request-course', async (req, res) => {
 app.post('/api/courses', async (req, res) => {
   const { name, timetable } = req.body;
   if (!name) return res.status(400).json({ error: 'Course name is required' });
+
   const code = `CRS-${name.replace(/[^a-zA-Z]/g, '').substring(0, 3).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
+
   try {
     const result = await pool.query(
       'INSERT INTO courses (name, code, timetable) VALUES ($1, $2, $3) RETURNING *',
@@ -255,8 +270,9 @@ app.post('/api/courses', async (req, res) => {
 
 app.delete('/api/courses/:id', async (req, res) => {
   try {
-    await pool.query('DELETE FROM courses WHERE id = $1', [req.params.id]);
-    res.json({ message: 'Course deleted.' });
+    const deleted = await pool.query('DELETE FROM courses WHERE id = $1 RETURNING id', [req.params.id]);
+    if (deleted.rows.length === 0) return res.status(404).json({ error: 'Course not found.' });
+    res.json({ message: 'Course permanently deleted.' });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -265,24 +281,27 @@ app.delete('/api/courses/:id', async (req, res) => {
 app.post('/api/tutors', async (req, res) => {
   const { name, email, courseId } = req.body;
   if (!name || !email || !courseId) return res.status(400).json({ error: 'Name, email, and course required.' });
+
+  const cleanEmail = email.trim().toLowerCase();
   const code = `TUT-${Math.floor(1000 + Math.random() * 9000)}`;
+
   try {
     const courseRes = await pool.query('SELECT * FROM courses WHERE id = $1', [courseId]);
     if (courseRes.rows.length === 0) return res.status(404).json({ error: 'Course not found.' });
 
     const result = await pool.query(
       'INSERT INTO tutors (name, email, code, course_id) VALUES ($1, $2, $3, $4) RETURNING *',
-      [name, email.toLowerCase(), code, courseId]
+      [name, cleanEmail, code, courseId]
     );
     const welcomeHtml = `<p>Welcome <strong>${name}</strong>! You have been assigned to teach <strong>${courseRes.rows[0].name}</strong>. Your Instructor Code is <strong>${code}</strong>.</p>`;
-    createAndEmailMagicLink(email.toLowerCase(), 'tutor', welcomeHtml);
+    const { emailSent } = await createAndEmailMagicLink(cleanEmail, 'tutor', welcomeHtml);
 
     res.json({
       ...result.rows[0],
       course_name: courseRes.rows[0].name,
       course_code: courseRes.rows[0].code,
       tempCode: code,
-      emailSent: true
+      emailSent,
     });
   } catch (err) {
     if (err.code === '23505') {
@@ -294,8 +313,12 @@ app.post('/api/tutors', async (req, res) => {
 
 app.delete('/api/tutors/:id', async (req, res) => {
   try {
-    await pool.query('DELETE FROM tutors WHERE id = $1', [req.params.id]);
-    res.json({ message: 'Tutor removed.' });
+    const deleted = await pool.query('DELETE FROM tutors WHERE id = $1 RETURNING email', [req.params.id]);
+    if (deleted.rows.length === 0) return res.status(404).json({ error: 'Tutor not found.' });
+    if (deleted.rows[0]?.email) {
+      await pool.query('DELETE FROM magic_links WHERE email = $1', [deleted.rows[0].email.toLowerCase()]);
+    }
+    res.json({ message: 'Tutor permanently deleted.' });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -304,16 +327,18 @@ app.delete('/api/tutors/:id', async (req, res) => {
 app.post('/api/students', async (req, res) => {
   const { name, email, courseId } = req.body;
   if (!name || !email || !courseId) return res.status(400).json({ error: 'Name, email, and course required.' });
+
+  const cleanEmail = email.trim().toLowerCase();
   const code = `QTEI-${Math.floor(10000 + Math.random() * 90000)}`;
+
   try {
     const courseRes = await pool.query('SELECT * FROM courses WHERE id = $1', [courseId]);
     if (courseRes.rows.length === 0) return res.status(404).json({ error: 'Course not found.' });
 
     const result = await pool.query(
       'INSERT INTO students (name, email, code, course_id) VALUES ($1, $2, $3, $4) RETURNING *',
-      [name, email.toLowerCase(), code, courseId]
+      [name, cleanEmail, code, courseId]
     );
-
     const html = `
       <div style="font-family: sans-serif; max-width: 520px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 12px;">
         <h2 style="color: #4f46e5;">Welcome to QTEI LMS!</h2>
@@ -325,13 +350,13 @@ app.post('/api/students', async (req, res) => {
         </a>
       </div>
     `;
-    sendEmail(email.toLowerCase(), 'Your QTEI Student Admission & Access Code', html);
+    const emailSent = await sendEmail(cleanEmail, 'Your QTEI Student Admission & Access Code', html);
 
     res.json({
       ...result.rows[0],
       course_name: courseRes.rows[0].name,
       course_code: courseRes.rows[0].code,
-      emailSent: true
+      emailSent,
     });
   } catch (err) {
     if (err.code === '23505') {
@@ -341,30 +366,10 @@ app.post('/api/students', async (req, res) => {
   }
 });
 
-app.delete('/api/courses/:id', async (req, res) => {
-  try {
-    await pool.query('DELETE FROM courses WHERE id = $1', [req.params.id]);
-    res.json({ message: 'Course permanently deleted.' });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.delete('/api/tutors/:id', async (req, res) => {
-  try {
-    const deleted = await pool.query('DELETE FROM tutors WHERE id = $1 RETURNING email', [req.params.id]);
-    if (deleted.rows[0]?.email) {
-      await pool.query('DELETE FROM magic_links WHERE email = $1', [deleted.rows[0].email.toLowerCase()]);
-    }
-    res.json({ message: 'Tutor permanently deleted.' });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
 app.delete('/api/students/:id', async (req, res) => {
   try {
     const deleted = await pool.query('DELETE FROM students WHERE id = $1 RETURNING email', [req.params.id]);
+    if (deleted.rows.length === 0) return res.status(404).json({ error: 'Student not found.' });
     if (deleted.rows[0]?.email) {
       await pool.query('DELETE FROM magic_links WHERE email = $1', [deleted.rows[0].email.toLowerCase()]);
     }
@@ -378,6 +383,7 @@ app.delete('/api/students/:id', async (req, res) => {
 app.post('/api/auth/request-link', async (req, res) => {
   const { email, role } = req.body;
   if (!role) return res.status(400).json({ error: 'Role is required.' });
+
   try {
     if (role === 'admin') return res.json({ user: { role: 'admin', email: ADMIN_EMAIL } });
     const cleanEmail = (email || '').trim().toLowerCase();
@@ -385,7 +391,7 @@ app.post('/api/auth/request-link', async (req, res) => {
     res.json({
       message: emailSent ? 'Magic link emailed and generated!' : 'Magic link generated.',
       devLink: link,
-      emailSent
+      emailSent,
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -395,20 +401,31 @@ app.post('/api/auth/request-link', async (req, res) => {
 app.post('/api/auth/verify-token', async (req, res) => {
   const { token } = req.body;
   if (!token) return res.status(400).json({ error: 'Token is required.' });
+
   try {
     const linkRes = await pool.query('SELECT * FROM magic_links WHERE token = $1', [token]);
     if (linkRes.rows.length === 0) return res.status(401).json({ error: 'Invalid or expired link.' });
+
     const record = linkRes.rows[0];
     await pool.query('DELETE FROM magic_links WHERE token = $1', [token]);
 
     let profile = { email: record.email, role: record.role };
     if (record.role === 'tutor') {
-      const tRes = await pool.query('SELECT t.*, c.name AS course_name, c.code AS course_code, c.timetable FROM tutors t LEFT JOIN courses c ON t.course_id = c.id WHERE t.email = $1', [record.email]);
+      const tRes = await pool.query(
+        'SELECT t.*, c.name AS course_name, c.code AS course_code, c.timetable FROM tutors t LEFT JOIN courses c ON t.course_id = c.id WHERE t.email = $1',
+        [record.email]
+      );
+      if (tRes.rows.length === 0) return res.status(401).json({ error: 'Tutor account no longer exists.' });
       profile = { ...profile, ...tRes.rows[0] };
     } else if (record.role === 'student') {
-      const sRes = await pool.query('SELECT s.*, c.name AS course_name, c.code AS course_code, c.timetable FROM students s LEFT JOIN courses c ON s.course_id = c.id WHERE s.email = $1', [record.email]);
+      const sRes = await pool.query(
+        'SELECT s.*, c.name AS course_name, c.code AS course_code, c.timetable FROM students s LEFT JOIN courses c ON s.course_id = c.id WHERE s.email = $1',
+        [record.email]
+      );
+      if (sRes.rows.length === 0) return res.status(401).json({ error: 'Student account no longer exists.' });
       profile = { ...profile, ...sRes.rows[0] };
     }
+
     res.json({ user: profile });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -418,8 +435,12 @@ app.post('/api/auth/verify-token', async (req, res) => {
 app.post('/api/auth/code-login', async (req, res) => {
   const { code } = req.body;
   if (!code) return res.status(400).json({ error: 'Code required.' });
+
   try {
-    const sRes = await pool.query('SELECT s.*, c.name AS course_name, c.code AS course_code, c.timetable FROM students s LEFT JOIN courses c ON s.course_id = c.id WHERE UPPER(s.code) = $1', [code.trim().toUpperCase()]);
+    const sRes = await pool.query(
+      'SELECT s.*, c.name AS course_name, c.code AS course_code, c.timetable FROM students s LEFT JOIN courses c ON s.course_id = c.id WHERE UPPER(s.code) = $1',
+      [code.trim().toUpperCase()]
+    );
     if (sRes.rows.length === 0) return res.status(401).json({ error: 'Invalid Student Access Code.' });
     res.json({ user: { ...sRes.rows[0], role: 'student' } });
   } catch (err) {
@@ -430,7 +451,11 @@ app.post('/api/auth/code-login', async (req, res) => {
 app.put('/api/students/:id/profile', async (req, res) => {
   const { bio, phone } = req.body;
   try {
-    const result = await pool.query('UPDATE students SET bio = $1, phone = $2 WHERE id = $3 RETURNING *', [bio || '', phone || '', req.params.id]);
+    const result = await pool.query(
+      'UPDATE students SET bio = $1, phone = $2 WHERE id = $3 RETURNING *',
+      [bio || '', phone || '', req.params.id]
+    );
+    if (result.rows.length === 0) return res.status(404).json({ error: 'Student not found.' });
     res.json(result.rows[0]);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -440,7 +465,10 @@ app.put('/api/students/:id/profile', async (req, res) => {
 app.post('/api/timetable/propose', async (req, res) => {
   const { courseId, tutorName, proposedTimetable } = req.body;
   try {
-    const result = await pool.query('INSERT INTO timetable_requests (course_id, tutor_name, proposed_timetable) VALUES ($1, $2, $3) RETURNING *', [courseId, tutorName, proposedTimetable]);
+    const result = await pool.query(
+      'INSERT INTO timetable_requests (course_id, tutor_name, proposed_timetable) VALUES ($1, $2, $3) RETURNING *',
+      [courseId, tutorName, proposedTimetable]
+    );
     res.json(result.rows[0]);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -450,6 +478,7 @@ app.post('/api/timetable/propose', async (req, res) => {
 app.post('/api/timetable/approve/:requestId', async (req, res) => {
   try {
     const reqRes = await pool.query('SELECT * FROM timetable_requests WHERE id = $1', [req.params.requestId]);
+    if (reqRes.rows.length === 0) return res.status(404).json({ error: 'Timetable request not found.' });
     const request = reqRes.rows[0];
     await pool.query('UPDATE courses SET timetable = $1 WHERE id = $2', [request.proposed_timetable, request.course_id]);
     await pool.query("UPDATE timetable_requests SET status = 'approved' WHERE id = $1", [request.id]);
